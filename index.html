@@ -1,0 +1,48 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="apple-mobile-web-app-capable" content="yes"><title>XAU лента</title><style>
+body{margin:0;background:#0b0f15;color:#d7dee8;font:13px ui-monospace,Menlo,monospace}
+header{position:sticky;top:0;background:#111822;padding:calc(8px + env(safe-area-inset-top)) 8px 8px;border-bottom:1px solid #253041}
+#px{font-size:26px;font-weight:700}select,button{background:#141b24;color:#d7dee8;border:1px solid #253041;border-radius:6px;padding:6px 8px;font:inherit}
+#bar{height:8px;background:#ef5350;border-radius:4px;margin:6px 0 3px;overflow:hidden}#bar i{display:block;height:100%;width:50%;background:#26a69a}
+#ex{font-size:11px;color:#7a8798;margin-top:4px}
+.r{display:grid;grid-template-columns:64px 62px 1fr 54px 62px;gap:4px;padding:3px 8px;text-align:right}.r span:nth-child(-n+2){text-align:left;color:#8b98aa}
+.b{color:#26a69a;background:rgba(38,166,154,.07)}.s{color:#ef5350;background:rgba(239,83,80,.07)}.big{font-weight:700;background:rgba(245,197,24,.2)}
+table{width:100%;border-collapse:collapse;font-size:12px}td,th{padding:3px 8px;text-align:right;border-bottom:1px solid #1b2431}td:first-child,th:first-child{text-align:left}th{color:#7a8798;font-weight:400}.g{color:#26a69a}.n{color:#ef5350}#warn{display:none;margin:8px;padding:10px;border:1px solid #d9b24c;border-radius:6px;color:#d9b24c}
+</style></head><body>
+<header><div id="px">—</div><div id="bar"><i></i></div><div id="sum">за 1 минуту: пока нет сделок</div>
+<div style="margin-top:6px;display:flex;gap:6px"><select id="min"><option value="0">все сделки</option><option value="1000">от 1 000$</option><option value="10000" selected>от 10 000$</option><option value="50000">от 50 000$</option><option value="100000">от 100 000$</option></select><button id="pause">Пауза</button></div><div id="ex"></div></header>
+<div id="warn"></div><table><thead><tr><th>Окно</th><th>Покупки</th><th>Продажи</th><th>Дельта</th><th>Buy%</th></tr></thead><tbody id="win"></tbody></table><div id="note" style="padding:4px 8px;font-size:11px;color:#7a8798">* часть окна до открытия страницы взята только из минутных свечей Binance</div><div id="list"></div>
+<script>
+const $=i=>document.getElementById(i),stat={},queue=[],secs=new Map(),hist=new Map(),START=Date.now();
+const WIN=[[1,'1 сек'],[5,'5 сек'],[15,'15 сек'],[30,'30 сек'],[60,'1 мин'],[300,'5 мин'],[900,'15 мин'],[1800,'30 мин'],[3600,'1 час'],[14400,'4 часа']];
+function warn(){const w=$('warn');w.style.display='block';w.textContent='Здесь подключения к биржам заблокированы. Откройте страницу по адресу GitHub Pages в Safari или Chrome, а не в предпросмотре файла.'}let paused=false,last=0;
+const fmt=v=>v>=1e6?(v/1e6).toFixed(2)+'M':v>=1000?(v/1000).toFixed(1)+'K':v.toFixed(0);
+function status(n,ok){stat[n]=ok;$('ex').textContent=Object.entries(stat).map(([k,v])=>(v?'🟢':'🔴')+k).join('  ')}
+function deal(ex,p,q,buy,t){p=+p;q=Math.abs(+q);if(!p||!q)return;const usd=p*q,d={ex,p,q,buy,t:+t,usd},k=Math.floor(Math.min(+t||Date.now(),Date.now())/1000);let c=secs.get(k);if(!c)secs.set(k,c=[0,0]);c[buy?0:1]+=usd;if(ex==='Binance'||!stat.Binance)last=p;if(usd>=+$('min').value)queue.push(d)}
+function connect(name,url,subs,onmsg,ping){status(name,false);let ws;try{ws=new WebSocket(url)}catch(e){warn();return}let timer,seen=Date.now();
+ws.onopen=()=>{subs.forEach(s=>ws.send(JSON.stringify(s)));timer=setInterval(()=>{if(Date.now()-seen>90000)return ws.close();if(ping)ws.send(ping)},15000)};
+ws.onmessage=e=>{seen=Date.now();let m;try{m=JSON.parse(e.data)}catch(_){return}try{if(onmsg(m))status(name,true)}catch(_){}};
+ws.onclose=()=>{clearInterval(timer);status(name,false);setTimeout(()=>connect(name,url,subs,onmsg,ping),3000)}}
+async function size(url,pick){const v=+pick(await(await fetch(url)).json());if(!(v>0))throw 0;return v}
+connect('Binance','wss://fstream.binance.com/market/stream?streams=xauusdt@aggTrade',[],m=>{const d=m.data;if(!d||d.e!=='aggTrade')return;deal('Binance',d.p,d.q,!d.m,d.T);return true});
+connect('Bybit','wss://stream.bybit.com/v5/public/linear',[{op:'subscribe',args:['publicTrade.XAUUSDT']}],m=>{if(!m.topic)return;m.data.forEach(t=>deal('Bybit',t.p,t.v,t.S==='Buy',t.T));return true},'{"op":"ping"}');
+connect('Bitget','wss://ws.bitget.com/v2/ws/public',[{op:'subscribe',args:[{instType:'USDT-FUTURES',channel:'trade',instId:'XAUUSDT'}]}],m=>{if(!m.data||!m.arg)return;if(m.action==='update')m.data.forEach(t=>deal('Bitget',t.price,t.size,t.side==='buy',t.ts));return true},'ping');
+// у этих бирж объём в контрактах: сначала узнаём размер контракта, без него биржу не показываем
+size('https://www.okx.com/api/v5/public/instruments?instType=SWAP&instId=XAU-USDT-SWAP',j=>j.data[0].ctVal*(j.data[0].ctMult||1)).then(k=>connect('OKX','wss://ws.okx.com:8443/ws/v5/public',[{op:'subscribe',args:[{channel:'trades',instId:'XAU-USDT-SWAP'}]}],m=>{if(!m.data)return;m.data.forEach(t=>deal('OKX',t.px,t.sz*k,t.side==='buy',t.ts));return true},'ping')).catch(()=>status('OKX',false));
+size('https://api.gateio.ws/api/v4/futures/usdt/contracts/XAU_USDT',j=>j.quanto_multiplier).then(k=>connect('Gate','wss://fx-ws.gateio.ws/v4/ws/usdt',[{time:Date.now()/1000|0,channel:'futures.trades',event:'subscribe',payload:['XAU_USDT']}],m=>{if(m.channel!=='futures.trades'||m.event!=='update')return;m.result.forEach(t=>deal('Gate',t.price,t.size*k,+t.size>0,t.create_time_ms));return true})).catch(()=>status('Gate',false));
+size('https://contract.mexc.com/api/v1/contract/detail?symbol=XAU_USDT',j=>j.data.contractSize).then(k=>connect('MEXC','wss://contract.mexc.com/edge',[{method:'sub.deal',param:{symbol:'XAU_USDT',compress:false}}],m=>{if(m.channel!=='push.deal')return;[].concat(m.data).forEach(t=>deal('MEXC',t.p,t.v*k,t.T==1,t.t));return true},'{"method":"ping"}')).catch(()=>status('MEXC',false));
+function windows(){const now=Math.floor(Date.now()/1000),acc=WIN.map(()=>[0,0]),liveFrom=Math.floor(START/1000);
+for(const[k,c]of secs){const age=now-k;if(age>=14400){secs.delete(k);continue}for(let i=WIN.length-1;i>=0&&age<WIN[i][0];i--){acc[i][0]+=c[0];acc[i][1]+=c[1]}}
+for(const[m,c]of hist){if(m*60+60>liveFrom)continue;WIN.forEach(([w],i)=>{if(w>=60&&m*60>=now-w){acc[i][0]+=c[0];acc[i][1]+=c[1]}})}
+const T=$('win');T.textContent='';WIN.forEach(([w,n],i)=>{const[b,s]=acc[i],d=b-s,partial=now-w<liveFrom&&w>=60,r=T.insertRow();
+[n+(partial?' *':''),fmt(b),fmt(s),(d<0?'-':'+')+fmt(Math.abs(d)),b+s?Math.round(100*b/(b+s))+'%':'—'].forEach((x,j)=>{const c=r.insertCell();c.textContent=x;if(j>=3&&b+s)c.className=d>=0?'g':'n'})});
+const[b,s]=acc[4];if(b+s){$('bar').firstChild.style.width=100*b/(b+s)+'%';$('sum').textContent='1 мин: покупки '+fmt(b)+'$ · продажи '+fmt(s)+'$'}}
+fetch('https://fapi.binance.com/fapi/v1/klines?symbol=XAUUSDT&interval=1m&limit=241').then(r=>r.json()).then(a=>a.forEach(k=>hist.set(k[0]/60000,[+k[10],k[7]-k[10]]))).catch(()=>{$('note').textContent='Историю Binance получить не удалось: окна считаются только с момента открытия страницы'});
+setInterval(windows,500);
+setInterval(()=>{if(last)$('px').textContent=last.toFixed(2);if(paused){queue.splice(0,queue.length-200);return}
+const L=$('list');for(const d of queue.splice(0).slice(-200)){const r=document.createElement('div');r.className='r '+(d.buy?'b':'s')+(d.usd>=50000?' big':'');
+for(const x of [new Date(d.t).toLocaleTimeString('ru-RU'),d.ex,d.p.toFixed(2),d.q.toFixed(2),fmt(d.usd)+'$']){const c=document.createElement('span');c.textContent=x;r.appendChild(c)}L.prepend(r)}
+while(L.childElementCount>200)L.lastChild.remove()},300);
+$('pause').onclick=e=>{paused=!paused;e.target.textContent=paused?'Дальше':'Пауза'};
+let gone=0;document.addEventListener('visibilitychange',()=>{if(document.hidden)gone=Date.now();else if(gone&&Date.now()-gone>20000)location.reload()});
+const awake=()=>navigator.wakeLock&&!document.hidden&&navigator.wakeLock.request('screen').catch(()=>{});addEventListener('click',awake);document.addEventListener('visibilitychange',awake);awake();
+</script></body></html>
